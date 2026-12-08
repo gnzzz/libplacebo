@@ -2184,6 +2184,7 @@ static const struct direct_case direct_cases[] = {
     { "debanding", pl_render_params(.deband_params = &pl_deband_default_params) },
     { "cone distortion", pl_render_params(.cone_params = &pl_vision_protanomaly) },
     { "corner rounding", pl_render_params(.corner_rounding = 0.5f), .blended = true },
+    { "edge feather", pl_render_params(.edge_feather = 0.5f), .blended = true },
     { "distortion", pl_render_params(.distort_params = &tilt), .blended = true },
     { "upscaler", pl_render_params(.upscaler = &pl_filter_ewa_lanczossharp,
                                    .sigmoid_params = NULL) },
@@ -2198,6 +2199,7 @@ static const struct direct_case direct_cases[] = {
         .cone_params      = &pl_vision_protanomaly,
         .distort_params   = &tilt,
         .corner_rounding  = 0.5f,
+        .edge_feather     = 0.5f,
       ) },
 };
 
@@ -2309,6 +2311,62 @@ static void render_direct_tests(pl_log log, pl_gpu gpu)
             FAIL("%s: has no effect\n", c->name);
         printf("    %-60s max diff %d\n", c->name, diff);
     }
+}
+
+// Renders an opaque white image onto black with `edge_feather` and returns the
+// sRGB-encoded red channel along the middle row
+static void feather_row(pl_log log, pl_gpu gpu, float feather, uint8_t row[64])
+{
+    enum { CW = 64, CH = 32 };
+    pl_tex img = solid_tex(gpu, 255, 255, 255, 255);
+    pl_tex dst = canvas_tex(gpu, CW, CH);
+    if (!img || !dst)
+        FAIL("edge feather %.2f: failed creating textures\n", feather);
+
+    const struct pl_frame image = image_frame(img, false);
+    const struct pl_frame target = canvas_frame(dst);
+    const struct pl_render_params params = { PL_RENDER_DEFAULTS
+        .edge_feather = feather,
+    };
+
+    pl_renderer rr = pl_renderer_create(log, gpu);
+    if (!pl_render_image(rr, &image, &target, &params))
+        FAIL("edge feather %.2f: rendering failed\n", feather);
+
+    static uint8_t out[CW * CH * 4];
+    if (!pl_tex_download(gpu, pl_tex_transfer_params(.tex = dst, .ptr = out)))
+        FAIL("edge feather %.2f: failed downloading the canvas\n", feather);
+    for (int x = 0; x < CW; x++)
+        row[x] = out[((CH / 2) * CW + x) * 4];
+
+    pl_renderer_destroy(&rr);
+    pl_tex_destroy(gpu, &img);
+    pl_tex_destroy(gpu, &dst);
+}
+
+// A feather of 0.5 on a 64x32 canvas fades over the 8 pixels inside each edge
+static void render_feather_tests(pl_log log, pl_gpu gpu)
+{
+    uint8_t sharp[64], soft[64];
+    feather_row(log, gpu, 0.0f, sharp);
+    feather_row(log, gpu, 0.5f, soft);
+
+    if (sharp[0] != 255 || sharp[63] != 255)
+        FAIL("edge feather: unfeathered edge is #%02x, expected #ff\n", sharp[0]);
+    if (soft[0] > 64 || soft[63] > 64)
+        FAIL("edge feather: edge is #%02x, expected almost black\n", soft[0]);
+    if (soft[4] < 32 || soft[4] > 223)
+        FAIL("edge feather: middle of the fade is #%02x, expected grey\n", soft[4]);
+    for (int x = 9; x < 55; x++) {
+        if (soft[x] != 255)
+            FAIL("edge feather: #%02x at %d, past the fade\n", soft[x], x);
+    }
+    for (int x = 1; x < 32; x++) {
+        if (soft[x] < soft[x - 1] || soft[63 - x] < soft[64 - x])
+            FAIL("edge feather: fade is not monotonic at %d\n", x);
+    }
+
+    printf("    %-60s #%02x #%02x #%02x\n", "edge feather", soft[0], soft[4], soft[9]);
 }
 
 static void count_pass(void *priv, const struct pl_render_info *info)
@@ -2523,6 +2581,7 @@ static void run_render_tests(pl_log log)
         render_params_tests(log, vk->gpu);
         printf("\n--- equivalence with the renderer\n");
         render_direct_tests(log, vk->gpu);
+        render_feather_tests(log, vk->gpu);
         render_info_tests(log, vk->gpu);
         printf("\n--- composition status\n");
         render_status_tests(log, vk->gpu);

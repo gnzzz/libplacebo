@@ -12,6 +12,7 @@ project('libplacebo', ['c', 'cpp'],
     7,
     # API version
     {
+      '407': 'add pl_render_params.edge_feather',
       '406': 'add pl_motion_estimate_params.scale',
       '405': 'add pl_frame_interp_params.bicubic',
       '404': 'add pl_frame_interp_params.gather_mix_blend',

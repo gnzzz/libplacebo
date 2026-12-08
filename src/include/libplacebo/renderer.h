@@ -289,6 +289,13 @@ struct pl_render_params {
     // of 1.0 rounds the corners as much as possible.
     float corner_rounding;
 
+    // If set to a value above 0.0, the image's edges (rounded or not) fade out
+    // smoothly instead of ending sharply, as if a feathered alpha mask had been
+    // applied. The value is the width of the fade inside the edge, as a
+    // fraction of half the shorter side - a value of 1.0 fades all the way to
+    // the center.
+    float edge_feather;
+
     // Transparency of the image itself, multiplied on top of any alpha
     // channel it already has. 0.0 for opaque (the default), 1.0 for fully
     // transparent. Like `corner_rounding`, this only affects the image, not
